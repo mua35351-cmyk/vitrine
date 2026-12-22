@@ -2,6 +2,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Appearance.h"
+#import "Shared/Appearance/SGROLED.h"
 
 // The preset is read off the color stored, so the hooks keep the one key they read and a color set before
 // presets existed stays in effect: Apple Music's current blue reads as Apple Music, its classic red as Apple
@@ -42,8 +43,16 @@ NSArray<SGModRow *> *SGNativeAppearanceRows(void) {
         });
     });
     colour.swatch = ^UIColor *{ return SGColorRGB(SGAccentRGB()); };
+    SGModRow *oled = SGMenuRow(@"OLED level", SGROLEDLevelNames(),
+        ^NSString *{ return SGROLEDLevelNames()[(NSUInteger)SGROLEDLevel()]; },
+        ^(NSInteger index) {
+            SGSetInt(SGKeyOLEDLevel, index);
+            SGOfferRestart(@"The OLED level changes after Spotify restarts.");
+        });
+    oled.visible = ^BOOL { return SGFlag(SGKeyAmoled, NO); };
     return @[
         SGWithSymbol(SGOptionRow(@"AMOLED background", nil, SGKeyAmoled), @"moon"),
+        SGWithSymbol(oled, @"circle.lefthalf.filled"),
         SGWithSymbol(menu, @"paintpalette"),
         SGWithSymbol(colour, @"eyedropper"),
     ];
