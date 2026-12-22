@@ -19,3 +19,6 @@ void SGRWallpaperSetBlurAmount(NSInteger amount);
 void SGRWallpaperRefresh(void);
 void SGRWallpaperPickPhoto(void (^done)(void));
 void SGRWallpaperRemove(void);
+
+@class SGModSection;
+SGModSection *SGRWallpaperSection(void);
