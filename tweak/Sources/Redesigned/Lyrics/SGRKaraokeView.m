@@ -206,6 +206,7 @@ typedef struct {
     NSTimer *_poll;              // looking a few times a second while the link is paused, nothing on the page moving
     CFTimeInterval _stirredAt;   // when something last set the page moving
     NSString *_track;
+    NSString *_voiceFilter;
     NSArray<SGKaraokeLine *> *_lines;
     // The song is placed from its lines' heights alone; views exist for the lines in and near sight.
     NSArray<NSNumber *> *_tops;   // where each line starts in the stack
@@ -401,7 +402,27 @@ typedef struct {
 }
 
 - (NSArray<SGKaraokeLine *> *)linesFor:(NSString *)track {
-    return _sample ?: SGKaraokeLinesForTrack(track);
+    NSArray<SGKaraokeLine *> *lines = _sample ?: SGKaraokeLinesForTrack(track);
+    if (!lines.count || !track.length || !_voiceFilter.length || _sample) return lines;
+    NSMutableArray<SGKaraokeLine *> *voiceLines = [NSMutableArray array];
+    for (SGKaraokeLine *line in lines) {
+        if ([line.voice isEqualToString:_voiceFilter]) [voiceLines addObject:line];
+    }
+    return voiceLines;
+}
+
+- (NSString *)voiceFilter {
+    return _voiceFilter;
+}
+
+- (void)setVoiceFilter:(NSString *)voiceFilter {
+    if (_voiceFilter == voiceFilter || [_voiceFilter isEqualToString:voiceFilter]) return;
+    _voiceFilter = [voiceFilter copy];
+    if (_sample) return;
+    // The same track now supplies a different set of lines. Drop measured tops and views, then let
+    // the existing display link rebuild the filtered lyrics against the same player clock.
+    [self dropLines];
+    [self stir];
 }
 
 // What a tap at point (in the view) lands on: the credit, a line's explain bubble (*explains), a line to seek
