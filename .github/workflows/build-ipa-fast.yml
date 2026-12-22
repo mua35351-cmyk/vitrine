@@ -152,6 +152,24 @@ jobs:
             ${{ runner.temp }}/pip-cache
           key: tool-cache-${{ runner.os }}-${{ runner.arch }}-cyan-${{ env.CYAN_COMMIT }}-v1
 
+      - name: Verify parallel GNU Make
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(gmake --version | head -n 1)"
+          echo "$version"
+          case "$version" in
+            "GNU Make "*) ;;
+            *) echo "::error::Homebrew GNU Make was not found."; exit 1 ;;
+          esac
+          major="${version#GNU Make }"
+          major="${major%%.*}"
+          if [[ ! "$major" =~ ^[0-9]+$ ]] || (( major < 4 )); then
+            echo "::error::Theos parallel builds require GNU Make 4 or newer."
+            exit 1
+          fi
+          echo "GNU Make 4+ detected; Theos can use all available logical CPU cores." >> "$GITHUB_STEP_SUMMARY"
+
       # The runner image already selects its preinstalled Xcode. Verify the SDK instead of spending
       # time downloading/selecting another Xcode version.
       - name: Verify Xcode and iPhoneOS SDK
