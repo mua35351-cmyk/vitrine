@@ -2,6 +2,7 @@
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
@@ -48,6 +49,7 @@
     _finish.startPoint = CGPointMake(0.5, 0.5);
     _finish.endPoint = CGPointMake(1, 0.5);
     _finish.cornerRadius = 999;
+    _finish.masksToBounds = YES;
     [self.layer addSublayer:_finish];
 
     _rings = [NSMutableArray array];
@@ -104,11 +106,12 @@
 
 #pragma mark - page
 
-@interface SGRLyricsStudioPage : SGPage <SGPlayerStateObserver, UITextFieldDelegate>
+@interface SGRLyricsStudioController : SGPage <SGPlayerStateObserver, UITextFieldDelegate>
 @end
 
-@implementation SGRLyricsStudioPage {
+@implementation SGRLyricsStudioController {
     UIView *_stage;
+    SGRArtworkField *_wallpaperField;
     UIVisualEffectView *_searchGlass;
     UITextField *_searchField;
     UIButton *_searchButton;
@@ -177,8 +180,11 @@
 - (void)buildInterface {
     _stage = [UIView new];
     _stage.translatesAutoresizingMaskIntoConstraints = NO;
-    _stage.backgroundColor = UIColor.blackColor;
+    _stage.backgroundColor = UIColor.clearColor;
     [self.tableView addSubview:_stage];
+    _wallpaperField = [[SGRArtworkField alloc] initWithFrame:CGRectZero];
+    [_stage addSubview:_wallpaperField];
+    [_stage sendSubviewToBack:_wallpaperField];
     [NSLayoutConstraint activateConstraints:@[
         [_stage.leadingAnchor constraintEqualToAnchor:self.tableView.leadingAnchor],
         [_stage.trailingAnchor constraintEqualToAnchor:self.tableView.trailingAnchor],
@@ -363,6 +369,7 @@
 - (void)layoutStage {
     if (!_stage) return;
     CGRect bounds = _stage.bounds;
+    _wallpaperField.frame = bounds;
     CGFloat width = bounds.size.width, height = bounds.size.height;
     if (width < 1 || height < 1) return;
     CGFloat sideMargin = width >= 760 ? 20 : 14;
@@ -446,7 +453,6 @@
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-    NSString *before = _trackURI;
     [self refreshTrack];
     [self refreshVoiceOptions];
     NSString *reported = SGURIString(state.track.URI);
@@ -457,7 +463,6 @@
             [navigation popToViewController:self animated:YES];
         }
     }
-    (void)before;
 }
 
 - (void)lyricsWereKept:(NSNotification *)note {
@@ -483,9 +488,9 @@
     [_disc setSpinning:(!state.isPaused && state.track != nil)];
     if (changed && shown) {
         NSString *requestedURI = [uri copy];
-        __weak SGRLyricsStudioPage *weakSelf = self;
+        __weak SGRLyricsStudioController *weakSelf = self;
         SGShownTrackArtwork(shown, ^(UIImage *image) {
-            SGRLyricsStudioPage *page = weakSelf;
+            SGRLyricsStudioController *page = weakSelf;
             if (!page || !image || ![page->_trackURI isEqualToString:requestedURI]) return;
             page->_albumCover.image = image;
             if (!page.view.window || SGRReduceMotion()) return;
@@ -543,7 +548,9 @@
         if (_combinedLyrics.superview != _combinedHost) [_combinedHost addSubview:_combinedLyrics];
         _combinedLyrics.frame = _combinedHost.bounds;
     }
-    BOOL haveLines = SGKaraokeLinesForTrack(SGKaraokePlayingTrack()).count > 0;
+    NSString *trackID = SGKaraokePlayingTrack();
+    NSArray<SGKaraokeLine *> *allLines = trackID.length ? SGKaraokeLinesForTrack(trackID) : nil;
+    BOOL haveLines = allLines.count > 0;
     _lyricsHint.hidden = haveLines;
     [self.view setNeedsLayout];
 }
@@ -591,5 +598,5 @@
 @end
 
 UIViewController *SGRLyricsStudioPage(void) {
-    return [SGRLyricsStudioPage new];
+    return [SGRLyricsStudioController new];
 }
