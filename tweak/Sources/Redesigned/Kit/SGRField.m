@@ -130,7 +130,7 @@ const NSTimeInterval SGRFieldHoldLimit = 1.0;
         dispatch_async(dispatch_get_main_queue(), ^{ [self refreshWallpaper]; });
         return;
     }
-    UIImage *image = SGRWallpaperImage();
+    UIImage *image = SGRWallpaperEnabled() ? SGRWallpaperImage() : nil;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _wallpaper.contents = (__bridge id)image.CGImage;
