@@ -138,7 +138,6 @@ void SGRWallpaperPickPhoto(void (^done)(void)) {
 
 void SGRWallpaperRemove(void) {
     sg_generation++;
-    [NSFileManager.defaultManager removeItemAtURL:wallpaperURL() error:nil];
     SGRRemovePhoto(wallpaperURL());
     sg_original = nil;
     sg_display = nil;
