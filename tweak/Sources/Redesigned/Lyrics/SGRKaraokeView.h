@@ -25,6 +25,8 @@
 @property (nonatomic) BOOL keepsSing;
 // Pauses the display link whenever the Now Playing player is minimized (PlayerLyrics.x sets YES on its view).
 @property (nonatomic) BOOL pausesWhenPlayerClosed;
+// Keep only lines assigned to this source voice (for a split duet layout); nil shows every voice.
+@property (nonatomic, copy, nullable) NSString *voiceFilter;
 // How far down a tap on the lines seeks, from the view's top; 0 is all the way. Below it, and above
 // seeksBelow, the tap is the host's (the player's lines on their own, over the controls that faded).
 @property (nonatomic) CGFloat seeksAbove;
