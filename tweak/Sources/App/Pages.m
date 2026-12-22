@@ -28,6 +28,7 @@
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRGlassLook.h"
+#import "Redesigned/Kit/SGRWallpaper.h"
 
 // Edited at each release: the main page's rows that wear "New", and the release this list ships in. That is
 // the version after the one in version.txt at the time of editing, since Release Please bumps version.txt
@@ -123,6 +124,7 @@ UIViewController *SGAppearancePage(void) {
     ] mutableCopy];
     SGModSection *glass = SGRedesignedUIStored() ? SGRGlassSection() : nil;
     if (glass) [sections addObject:glass];
+    if (SGRedesignedUIStored()) [sections addObject:SGRWallpaperSection()];
     [sections addObject:SGSection(nil, everywhere)];
     return [[SGModPage alloc] initWithTitle:@"Appearance" intro:SGRestartNote sections:sections footer:nil];
 }
