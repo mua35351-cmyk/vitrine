@@ -576,7 +576,12 @@
     NSString *encoded = [query stringByAddingPercentEncodingWithAllowedCharacters:safe];
     if (!encoded.length) return;
     NSURL *uri = [NSURL URLWithString:[@"spotify:search:" stringByAppendingString:encoded]];
-    if (!uri || !SGOpenSpotifyURI(uri)) {
+    if (!uri) return;
+    _searchOriginURI = SGURIString(SGPlayerState().track.URI);
+    _awaitingSongSelection = YES;
+    [_searchField resignFirstResponder];
+    if (!SGOpenSpotifyURI(uri)) {
+        _awaitingSongSelection = NO;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Spotify Search"
                                                                        message:@"Spotify could not open the search page from Lyrics Studio."
                                                                 preferredStyle:UIAlertControllerStyleAlert];
@@ -585,9 +590,6 @@
         [SGTopController() presentViewController:alert animated:YES completion:nil];
         return;
     }
-    _searchOriginURI = SGURIString(SGPlayerState().track.URI);
-    _awaitingSongSelection = YES;
-    [_searchField resignFirstResponder];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
