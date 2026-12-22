@@ -1,6 +1,6 @@
 // Shared OLED surface levels for both Vitrine looks. The default is pure black; higher levels lift
 // the base surface slightly while keeping OLED-friendly dark contrast.
-#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 #define SGKeyOLEDLevel @"spotifyglass.appearance.oledLevel"
 
