@@ -7,6 +7,11 @@ on:
         description: "Direct HTTPS link to your decrypted Spotify IPA"
         required: true
         type: string
+      source_ref:
+        description: "Git branch or commit to build"
+        required: true
+        default: feat/lyrics-studio-wallpaper
+        type: string
       pixie:
         description: "Build in Pixie, the download manager (see docs/pixie.md)"
         default: false
@@ -41,6 +46,7 @@ jobs:
       - name: Check out Vitrine
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
         with:
+          ref: ${{ inputs.source_ref }}
           persist-credentials: false
           fetch-depth: 1
 
