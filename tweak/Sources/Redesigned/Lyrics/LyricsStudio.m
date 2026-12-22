@@ -536,7 +536,10 @@
     } else {
         if (![_voices containsObject:_leftVoiceID]) _leftVoiceID = _voices[0];
         if (![_voices containsObject:_rightVoiceID] || [_rightVoiceID isEqualToString:_leftVoiceID]) {
-            _rightVoiceID = _voices[1];
+            _rightVoiceID = nil;
+            for (NSString *candidate in _voices) {
+                if (![candidate isEqualToString:_leftVoiceID]) { _rightVoiceID = candidate; break; }
+            }
         }
         if (!_duetUserChoice && self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) _duetEnabled = YES;
     }
@@ -566,7 +569,7 @@
             UIImage *mark = [voice isEqualToString:selected] ? [UIImage systemImageNamed:@"checkmark"] : nil;
             NSString *title = [NSString stringWithFormat:@"Voice %@", voice];
             UIAction *action = [UIAction actionWithTitle:title image:mark identifier:nil handler:^(UIAction *chosen) {
-                [page selectVoice:voice forSide:side];
+                [weakSelf selectVoice:voice forSide:side];
             }];
             [actions addObject:action];
         }
