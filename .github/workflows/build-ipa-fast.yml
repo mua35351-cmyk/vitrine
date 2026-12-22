@@ -1,0 +1,218 @@
+name: Build Vitrine IPA (Fast)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct HTTPS link to your decrypted Spotify IPA"
+        required: true
+        type: string
+      pixie:
+        description: "Build in Pixie, the download manager (see docs/pixie.md)"
+        default: false
+        type: boolean
+      upload_method:
+        description: "Where to put the result"
+        default: artifacts
+        type: choice
+        options: [artifacts, filebin, both]
+
+permissions:
+  contents: read
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+  THEOS_COMMIT: cdc3404953920f96877a4701ed083f64616d7d4c
+  CYAN_COMMIT: 740d3716dcd98c20c000f12cdb88f1f0b2a533a4
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+  HOMEBREW_CACHE: ${{ runner.temp }}/homebrew-cache
+  PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+
+jobs:
+  build:
+    # Intel macOS currently provides more CPU and memory than the standard macOS arm64 runner.
+    # This improves build throughput, but GitHub still controls queue allocation.
+    runs-on: macos-26-intel
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out Vitrine
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Mask and validate the IPA URL
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: |
+          printf '::add-mask::%s\n' "$IPA_URL"
+          case "$IPA_URL" in
+            https://*) ;;
+            *) echo "::error::The IPA link must use HTTPS."; exit 1 ;;
+          esac
+
+      - name: Restore Theos cache
+        id: theos-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
+        with:
+          path: theos
+          key: theos-${{ runner.os }}-${{ runner.arch }}-cdc3404953920f96877a4701ed083f64616d7d4c
+
+      - name: Check out pinned Theos
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout v7.0.1
+        with:
+          repository: theos/theos
+          ref: cdc3404953920f96877a4701ed083f64616d7d4c
+          path: theos
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Save Theos cache
+        if: steps.theos-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
+        with:
+          path: theos
+          key: theos-${{ runner.os }}-${{ runner.arch }}-cdc3404953920f96877a4701ed083f64616d7d4c
+
+      - name: Restore Homebrew and pip download caches
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
+        with:
+          path: |
+            ${{ runner.temp }}/homebrew-cache
+            ${{ runner.temp }}/pip-cache
+          key: tool-cache-${{ runner.os }}-${{ runner.arch }}-cyan-${{ env.CYAN_COMMIT }}-v1
+          restore-keys: |
+            tool-cache-${{ runner.os }}-${{ runner.arch }}-
+
+      # These three downloads/installations are independent. Running them together removes their
+      # combined wait time while retaining separate exit codes and the original IPA validation.
+      - name: Install tools and download IPA in parallel
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p ipa "$HOMEBREW_CACHE" "$PIP_CACHE_DIR"
+
+          brew install make dpkg ldid &
+          brew_pid=$!
+
+          python3 -m pip install \
+            --break-system-packages \
+            --disable-pip-version-check \
+            --no-deps \
+            "https://github.com/asdfzxcvbn/pyzule-rw/archive/$CYAN_COMMIT.zip" &
+          pip_pid=$!
+
+          curl --fail --location --silent --show-error \
+            --retry 3 --retry-delay 2 --retry-connrefused \
+            --connect-timeout 30 --max-time 1800 \
+            --proto '=https' --proto-redir '=https' \
+            "$IPA_URL" --output ipa/spotify.ipa &
+          download_pid=$!
+
+          brew_status=0
+          pip_status=0
+          download_status=0
+          wait "$brew_pid" || brew_status=$?
+          wait "$pip_pid" || pip_status=$?
+          wait "$download_pid" || download_status=$?
+
+          if (( brew_status != 0 || pip_status != 0 || download_status != 0 )); then
+            echo "::error::Setup failed (Homebrew=$brew_status, cyan=$pip_status, IPA download=$download_status)."
+            exit 1
+          fi
+
+          test -s ipa/spotify.ipa
+          case "$(file --mime-type -b ipa/spotify.ipa)" in
+            application/zip|application/x-ios-app) ;;
+            *) echo "::error::Downloaded file is not an IPA/ZIP archive."; exit 1 ;;
+          esac
+
+          echo "IPA download and tool preparation completed successfully."
+
+      - name: Save tool download caches
+        if: success() && steps.tool-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
+        with:
+          path: |
+            ${{ runner.temp }}/homebrew-cache
+            ${{ runner.temp }}/pip-cache
+          key: tool-cache-${{ runner.os }}-${{ runner.arch }}-cyan-${{ env.CYAN_COMMIT }}-v1
+
+      # The runner image already selects its preinstalled Xcode. Verify the SDK instead of spending
+      # time downloading/selecting another Xcode version.
+      - name: Verify Xcode and iPhoneOS SDK
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcode-select -p
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          sdk_major="${sdk_version%%.*}"
+          echo "iPhoneOS SDK: $sdk_version"
+          if [[ ! "$sdk_major" =~ ^[0-9]+$ ]] || (( sdk_major < 26 )); then
+            echo "::error::Vitrine requires the iPhoneOS 26 or newer SDK; found $sdk_version."
+            exit 1
+          fi
+
+      - name: Build Vitrine IPA
+        env:
+          PIXIE: ${{ inputs.pixie && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          start_time="$(date +%s)"
+          make release PIXIE="$PIXIE"
+          elapsed="$(( $(date +%s) - start_time ))"
+          echo "IPA build completed in $((elapsed / 60))m $((elapsed % 60))s." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate build output
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ipas=(out/*.ipa)
+          if (( ${#ipas[@]} == 0 )); then
+            echo "::error::The build finished without producing an IPA."
+            exit 1
+          fi
+          for ipa in "${ipas[@]}"; do
+            test -s "$ipa"
+            echo "Validated: $(basename "$ipa") ($(du -h "$ipa" | cut -f1))"
+          done
+
+      - name: Upload IPA artifact
+        if: inputs.upload_method != 'filebin'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact v7.0.2
+        with:
+          name: vitrine.ipa
+          path: out/*.ipa
+          if-no-files-found: error
+          # An IPA is already a compressed ZIP. Do not spend CPU recompressing it inside the artifact.
+          compression-level: 0
+
+      - name: Upload to filebin.net
+        if: inputs.upload_method != 'artifacts'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN="vitrine-${{ github.run_id }}"
+          echo "### filebin.net download" >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
+          ipas=(out/*.ipa)
+          for ipa in "${ipas[@]}"; do
+            filename="$(basename "$ipa")"
+            curl --fail --silent --show-error \
+              --retry 2 --retry-delay 2 \
+              -X POST \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@$ipa" \
+              "https://filebin.net/$BIN/$filename" >/dev/null
+            echo "- https://filebin.net/$BIN/$filename" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo "- _filebin deletes bins after a few days of inactivity, download promptly._" >> "$GITHUB_STEP_SUMMARY"
