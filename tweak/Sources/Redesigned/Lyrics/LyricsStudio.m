@@ -134,8 +134,8 @@
     UIView *_rightLane;
     UIView *_leftLyricsHost;
     UIView *_rightLyricsHost;
-    UILabel *_leftVoiceTitle;
-    UILabel *_rightVoiceTitle;
+    UIButton *_leftVoiceTitle;
+    UIButton *_rightVoiceTitle;
     SGRKaraokeView *_combinedLyrics;
     SGRKaraokeView *_leftLyrics;
     SGRKaraokeView *_rightLyrics;
@@ -144,6 +144,8 @@
     NSString *_searchOriginURI;
     NSString *_lyricsTrackID;
     NSArray<NSString *> *_voices;
+    NSString *_leftVoiceID;
+    NSString *_rightVoiceID;
     BOOL _awaitingSongSelection;
     BOOL _duetEnabled;
     BOOL _duetUserChoice;
@@ -320,15 +322,17 @@
     _duetContainer.hidden = YES;
     _leftLane = [UIView new];
     _rightLane = [UIView new];
-    _leftVoiceTitle = [UILabel new];
-    _rightVoiceTitle = [UILabel new];
-    for (UILabel *label in @[_leftVoiceTitle, _rightVoiceTitle]) {
-        label.textColor = [UIColor colorWithWhite:1 alpha:0.42];
-        label.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
-        label.numberOfLines = 1;
+    _leftVoiceTitle = [UIButton buttonWithType:UIButtonTypeSystem];
+    _rightVoiceTitle = [UIButton buttonWithType:UIButtonTypeSystem];
+    for (UIButton *button in @[_leftVoiceTitle, _rightVoiceTitle]) {
+        [button setTitleColor:[UIColor colorWithWhite:1 alpha:0.62] forState:UIControlStateNormal];
+        button.titleLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+        button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        button.showsMenuAsPrimaryAction = YES;
+        button.accessibilityHint = @"Choose which singer appears in this column.";
     }
-    _leftVoiceTitle.text = @"VOICE 1";
-    _rightVoiceTitle.text = @"VOICE 2";
+    [_leftVoiceTitle setTitle:@"SINGER 1" forState:UIControlStateNormal];
+    [_rightVoiceTitle setTitle:@"SINGER 2" forState:UIControlStateNormal];
     [_leftLane addSubview:_leftVoiceTitle];
     [_rightLane addSubview:_rightVoiceTitle];
     _leftLyricsHost = [UIView new];
@@ -525,12 +529,77 @@
     }
     BOOL canSplit = _voices.count > 1;
     _duetButton.enabled = canSplit;
-    if (!canSplit) _duetEnabled = NO;
-    else if (!_duetUserChoice && self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) _duetEnabled = YES;
+    if (!canSplit) {
+        _duetEnabled = NO;
+        _leftVoiceID = _voices.firstObject;
+        _rightVoiceID = nil;
+    } else {
+        if (![_voices containsObject:_leftVoiceID]) _leftVoiceID = _voices[0];
+        if (![_voices containsObject:_rightVoiceID] || [_rightVoiceID isEqualToString:_leftVoiceID]) {
+            _rightVoiceID = _voices[1];
+        }
+        if (!_duetUserChoice && self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) _duetEnabled = YES;
+    }
 
-    _leftLyrics.voiceFilter = _voices.count > 0 ? _voices[0] : nil;
-    _rightLyrics.voiceFilter = _voices.count > 1 ? _voices[1] : nil;
+    _leftLyrics.voiceFilter = _leftVoiceID;
+    _rightLyrics.voiceFilter = _rightVoiceID;
+    [self refreshVoicePickerMenus];
     [self updateLyricMode];
+}
+
+- (void)refreshVoicePickerMenus {
+    NSString *(^label)(NSUInteger, NSString *) = ^NSString *(NSUInteger index, NSString *voice) {
+        if (!voice.length) return index == 0 ? @"SINGER 1" : @"SINGER 2";
+        return [NSString stringWithFormat:@"SINGER %lu · %@", (unsigned long)(index + 1), voice.uppercaseString];
+    };
+    [_leftVoiceTitle setTitle:label(0, _leftVoiceID) forState:UIControlStateNormal];
+    [_rightVoiceTitle setTitle:label(1, _rightVoiceID) forState:UIControlStateNormal];
+
+    __weak SGRLyricsStudioController *weakSelf = self;
+    NSMutableArray<UIAction *> *(^actionsFor)(NSUInteger) = ^NSMutableArray<UIAction *> *(NSUInteger side) {
+        SGRLyricsStudioController *page = weakSelf;
+        NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+        NSString *selected = side == 0 ? page->_leftVoiceID : page->_rightVoiceID;
+        NSString *other = side == 0 ? page->_rightVoiceID : page->_leftVoiceID;
+        for (NSString *voice in page->_voices) {
+            if ([voice isEqualToString:other]) continue;
+            UIImage *mark = [voice isEqualToString:selected] ? [UIImage systemImageNamed:@"checkmark"] : nil;
+            NSString *title = [NSString stringWithFormat:@"Voice %@", voice];
+            UIAction *action = [UIAction actionWithTitle:title image:mark identifier:nil handler:^(UIAction *chosen) {
+                [page selectVoice:voice forSide:side];
+            }];
+            [actions addObject:action];
+        }
+        return actions;
+    };
+    _leftVoiceTitle.menu = [UIMenu menuWithTitle:@"Left singer" children:actionsFor(0)];
+    _rightVoiceTitle.menu = [UIMenu menuWithTitle:@"Right singer" children:actionsFor(1)];
+    _leftVoiceTitle.enabled = _voices.count > 1;
+    _rightVoiceTitle.enabled = _voices.count > 1;
+}
+
+- (void)selectVoice:(NSString *)voice forSide:(NSUInteger)side {
+    if (!voice.length || ![_voices containsObject:voice]) return;
+    if (side == 0) {
+        _leftVoiceID = voice;
+        if ([_rightVoiceID isEqualToString:voice]) _rightVoiceID = nil;
+    } else {
+        _rightVoiceID = voice;
+        if ([_leftVoiceID isEqualToString:voice]) _leftVoiceID = nil;
+    }
+    if (!_leftVoiceID.length) {
+        for (NSString *candidate in _voices) {
+            if (![candidate isEqualToString:_rightVoiceID]) { _leftVoiceID = candidate; break; }
+        }
+    }
+    if (!_rightVoiceID.length) {
+        for (NSString *candidate in _voices) {
+            if (![candidate isEqualToString:_leftVoiceID]) { _rightVoiceID = candidate; break; }
+        }
+    }
+    _leftLyrics.voiceFilter = _leftVoiceID;
+    _rightLyrics.voiceFilter = _rightVoiceID;
+    [self refreshVoicePickerMenus];
 }
 
 - (void)updateLyricMode {
