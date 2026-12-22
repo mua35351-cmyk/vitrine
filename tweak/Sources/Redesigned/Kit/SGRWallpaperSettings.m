@@ -20,7 +20,6 @@ SGModSection *SGRWallpaperSection(void) {
                 SGRWallpaperSetEnabled(YES);
             });
         });
-    pick.visible = ^BOOL { return SGRWallpaperEnabled(); };
 
     SGModRow *dim = SGSliderRow(@"Wallpaper darkness",
         @"Keep text and controls readable over bright images.",
