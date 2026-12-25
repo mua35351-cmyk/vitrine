@@ -1,6 +1,9 @@
 name: Build Vitrine IPA (Fast)
 
 on:
+  # Declaring push explicitly avoids GitHub's workflow_dispatch-only push bug.
+  # The build job below skips these non-manual events.
+  push:
   workflow_dispatch:
     inputs:
       ipa_url:
