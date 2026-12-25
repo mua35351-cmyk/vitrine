@@ -109,6 +109,7 @@ jobs:
           key: tool-cache-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python-version.outputs.version }}-cyan-${{ env.CYAN_COMMIT }}-v2
           restore-keys: |
             tool-cache-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python-version.outputs.version }}-cyan-${{ env.CYAN_COMMIT }}-
+            tool-cache-${{ runner.os }}-${{ runner.arch }}-cyan-${{ env.CYAN_COMMIT }}-
 
       # Tool checks, Cyan bootstrap and the IPA transfer are independent.
       # The Cyan virtual environment is cached separately from pip's download cache.
