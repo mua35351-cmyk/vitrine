@@ -29,6 +29,9 @@ jobs:
       - name: Known traps
         run: sh scripts/check-traps.sh tweak/Sources
 
+      - name: Bash syntax
+        run: bash -n scripts/pipeline.sh
+
       - name: Language tables
         run: python3 scripts/check-languages.py tweak/Sources
 
@@ -81,8 +84,15 @@ jobs:
           const NSUInteger SGFlagCount = 0;
           EOF
 
-      - name: Build
-        run: env -u MAKELEVEL gmake -C tweak clean package
+      - name: Build tweak and addon in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          jobs="$(sysctl -n hw.ncpu)"
+          env -u MAKELEVEL gmake -C tweak clean
+          env -u MAKELEVEL gmake -j"$jobs" -C tweak package
+          env -u MAKELEVEL gmake -C addons/haptics clean
+          env -u MAKELEVEL gmake -j"$jobs" -C addons/haptics package THEOS_PACKAGE_SCHEME=rootless
 
       - name: Foundation tests
         run: |
