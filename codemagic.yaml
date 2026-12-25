@@ -32,7 +32,7 @@ workflows:
 
           xcodebuild -version
           sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
-          sdk_major="\${sdk_version%%.*}"
+          sdk_major="${sdk_version%%.*}"
           echo "iPhoneOS SDK: $sdk_version"
           if [[ ! "$sdk_major" =~ ^[0-9]+$ ]] || (( sdk_major < 26 )); then
             echo "ERROR: Vitrine requires the iPhoneOS 26+ SDK; found $sdk_version." >&2
@@ -48,7 +48,7 @@ workflows:
         script: |
           set -Eeuo pipefail
 
-          IPA_URL="\${{ inputs.spotify_ipa_url }}"
+          IPA_URL="${{ inputs.spotify_ipa_url }}"
           case "$IPA_URL" in
             https://*) ;;
             *) echo "ERROR: Enter a direct HTTPS download URL." >&2; exit 1 ;;
@@ -110,9 +110,9 @@ workflows:
           command -v dpkg-deb >/dev/null 2>&1 || missing+=(dpkg)
           command -v ldid >/dev/null 2>&1 || missing+=(ldid)
 
-          if (( \${#missing[@]} > 0 )); then
-            echo "Installing missing Homebrew bottles: \${missing[*]}"
-            brew install --force-bottle "\${missing[@]}"
+          if (( ${#missing[@]} > 0 )); then
+            echo "Installing missing Homebrew bottles: ${missing[*]}"
+            brew install --force-bottle "${missing[@]}"
           else
             echo "GNU Make, dpkg-deb and ldid are already installed."
           fi
@@ -127,8 +127,8 @@ workflows:
             "GNU Make "*) ;;
             *) echo "ERROR: GNU Make was not found." >&2; exit 1 ;;
           esac
-          make_major="\${make_version#GNU Make }"
-          make_major="\${make_major%%.*}"
+          make_major="${make_version#GNU Make }"
+          make_major="${make_major%%.*}"
           if [[ ! "$make_major" =~ ^[0-9]+$ ]] || (( make_major < 4 )); then
             echo "ERROR: Theos requires GNU Make 4 or newer." >&2
             exit 1
@@ -204,11 +204,11 @@ workflows:
 
           set +e
           gmake release 2>&1 | tee out/build.log
-          statuses=("\${PIPESTATUS[@]}")
+          statuses=("${PIPESTATUS[@]}")
           set -e
 
-          build_status="\${statuses[0]}"
-          tee_status="\${statuses[1]}"
+          build_status="${statuses[0]}"
+          tee_status="${statuses[1]}"
           elapsed="$(( $(date +%s) - started ))"
           echo "Vitrine build duration: $((elapsed / 60))m $((elapsed % 60))s"
 
@@ -223,20 +223,20 @@ workflows:
 
           shopt -s nullglob
           ipas=(out/*.ipa)
-          if (( \${#ipas[@]} != 1 )); then
-            echo "ERROR: Expected exactly one output IPA, found \${#ipas[@]}." >&2
+          if (( ${#ipas[@]} != 1 )); then
+            echo "ERROR: Expected exactly one output IPA, found ${#ipas[@]}." >&2
             exit 1
           fi
 
-          test -s "\${ipas[0]}"
-          unzip -tq "\${ipas[0]}" >/dev/null
-          output_app="$(unzip -Z1 "\${ipas[0]}" | awk '$0 ~ /^Payload\/[^/]+[.]app\/Info[.]plist$/ { print; exit }')"
+          test -s "${ipas[0]}"
+          unzip -tq "${ipas[0]}" >/dev/null
+          output_app="$(unzip -Z1 "${ipas[0]}" | awk '$0 ~ /^Payload\/[^/]+[.]app\/Info[.]plist$/ { print; exit }')"
           if [[ -z "$output_app" ]]; then
             echo "ERROR: The output is not a valid app IPA." >&2
             exit 1
           fi
 
-          echo "VALIDATED IPA: \${ipas[0]} ($(du -h "\${ipas[0]}" | cut -f1))"
+          echo "VALIDATED IPA: ${ipas[0]} ($(du -h "${ipas[0]}" | cut -f1))"
 
     artifacts:
       - out/*.ipa
