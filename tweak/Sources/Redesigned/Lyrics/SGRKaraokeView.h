@@ -8,6 +8,8 @@
 #import <UIKit/UIKit.h>
 #import "Shared/Lyrics/Lyrics.h"
 
+NS_ASSUME_NONNULL_BEGIN
+
 @interface SGRKaraokeView : UIView
 // The Lyrics page's preview: `lines` played on a clock of its own, round and round every `length` ms, in
 // the look the page sets. It takes no touches and asks nothing of the player, the sources, Genius or Sing.
@@ -16,7 +18,7 @@
 - (void)syncSiblings;
 // Called as a finger starts to scroll the lines, for a host that hides its controls then. `onward` is a finger
 // moving up, toward the lines still to come.
-@property (nonatomic, copy) void (^browsingBegan)(BOOL onward);
+@property (nonatomic, copy, nullable) void (^browsingBegan)(BOOL onward);
 // The pronunciation and translation button goes with the host's controls when they are hidden, and Sing's
 // mic with it unless keepsSing is set.
 @property (nonatomic) BOOL extrasHidden;
@@ -33,3 +35,5 @@
 // or a line's explain bubble.
 - (BOOL)tapSeeksAt:(CGPoint)point;
 @end
+
+NS_ASSUME_NONNULL_END
