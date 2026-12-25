@@ -65,6 +65,14 @@ jobs:
             *) echo "::error::The IPA link must use HTTPS."; exit 1 ;;
           esac
 
+      - name: Determine Python cache version
+        id: python-version
+        shell: bash
+        run: |
+          version="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+          echo "Python cache version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Restore Theos cache
         id: theos-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
@@ -90,74 +98,130 @@ jobs:
           path: theos
           key: theos-${{ runner.os }}-${{ runner.arch }}-cdc3404953920f96877a4701ed083f64616d7d4c
 
-      - name: Restore Homebrew and pip download caches
+      - name: Restore tool and Cyan environment caches
         id: tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
         with:
           path: |
             ${{ runner.temp }}/homebrew-cache
             ${{ runner.temp }}/pip-cache
-          key: tool-cache-${{ runner.os }}-${{ runner.arch }}-cyan-${{ env.CYAN_COMMIT }}-v1
+            ${{ runner.temp }}/cyan-venv
+          key: tool-cache-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python-version.outputs.version }}-cyan-${{ env.CYAN_COMMIT }}-v2
           restore-keys: |
-            tool-cache-${{ runner.os }}-${{ runner.arch }}-
+            tool-cache-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python-version.outputs.version }}-cyan-${{ env.CYAN_COMMIT }}-
 
-      # These three downloads/installations are independent. Running them together removes their
-      # combined wait time while retaining separate exit codes and the original IPA validation.
-      - name: Install tools and download IPA in parallel
+      # Tool checks, Cyan bootstrap and the IPA transfer are independent.
+      # The Cyan virtual environment is cached separately from pip's download cache.
+      - name: Prepare tools and download IPA in parallel
         env:
-          IPA_URL: ${{ inputs.ipa_url }}
-          HOMEBREW_CACHE: ${{ runner.temp }}/homebrew-cache
-          PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+          IPA_URL: \${{ inputs.ipa_url }}
+          HOMEBREW_CACHE: \${{ runner.temp }}/homebrew-cache
+          PIP_CACHE_DIR: \${{ runner.temp }}/pip-cache
+          CYAN_VENV: \${{ runner.temp }}/cyan-venv
         shell: bash
         run: |
           set -Eeuo pipefail
           mkdir -p ipa "$HOMEBREW_CACHE" "$PIP_CACHE_DIR"
 
-          brew install make dpkg ldid &
+          run_timed() {
+            local label="$1"
+            shift
+            local started
+            started="$(date +%s)"
+            "$@"
+            local elapsed=$(( $(date +%s) - started ))
+            echo "::notice title=$label::Completed in \${elapsed}s"
+          }
+
+          prepare_brew_tools() {
+            local missing=()
+            command -v gmake >/dev/null 2>&1 || missing+=(make)
+            command -v dpkg-deb >/dev/null 2>&1 || missing+=(dpkg)
+            command -v ldid >/dev/null 2>&1 || missing+=(ldid)
+
+            if (( \${#missing[@]} > 0 )); then
+              echo "Installing missing Homebrew formulae: \${missing[*]}"
+              brew install "\${missing[@]}"
+            else
+              echo "GNU Make, dpkg-deb and ldid are already available; skipping Homebrew."
+            fi
+
+            command -v gmake
+            command -v dpkg-deb
+            command -v ldid
+          }
+
+          prepare_cyan() {
+            if [[ -x "$CYAN_VENV/bin/cyan" ]] && "$CYAN_VENV/bin/cyan" --help >/dev/null 2>&1; then
+              echo "Using cached Cyan environment."
+              return
+            fi
+
+            echo "Creating the pinned Cyan environment."
+            rm -rf "$CYAN_VENV"
+            python3 -m venv "$CYAN_VENV"
+            "$CYAN_VENV/bin/python" -m pip install \
+              --disable-pip-version-check \
+              --no-deps \
+              --cache-dir "$PIP_CACHE_DIR" \
+              "https://github.com/asdfzxcvbn/pyzule-rw/archive/$CYAN_COMMIT.zip"
+            "$CYAN_VENV/bin/cyan" --help >/dev/null
+          }
+
+          download_ipa() {
+            local partial="ipa/spotify.ipa.part"
+            rm -f "$partial"
+            curl --fail --location --show-error --progress-bar \
+              --retry 3 --retry-delay 2 --retry-connrefused \
+              --connect-timeout 30 --max-time 1800 \
+              --proto '=https' --proto-redir '=https' \
+              --output "$partial" \
+              --write-out $'\nIPA transfer: %{size_download} bytes in %{time_total}s (%{speed_download} bytes/s)\n' \
+              "$IPA_URL"
+
+            test -s "$partial"
+            case "$(file --mime-type -b "$partial")" in
+              application/zip|application/x-ios-app) ;;
+              *) echo "::error::Downloaded file is not an IPA/ZIP archive."; return 1 ;;
+            esac
+            mv "$partial" ipa/spotify.ipa
+          }
+
+          run_timed "Homebrew tools" prepare_brew_tools &
           brew_pid=$!
-
-          python3 -m pip install \
-            --break-system-packages \
-            --disable-pip-version-check \
-            --no-deps \
-            "https://github.com/asdfzxcvbn/pyzule-rw/archive/$CYAN_COMMIT.zip" &
-          pip_pid=$!
-
-          curl --fail --location --silent --show-error \
-            --retry 3 --retry-delay 2 --retry-connrefused \
-            --connect-timeout 30 --max-time 1800 \
-            --proto '=https' --proto-redir '=https' \
-            "$IPA_URL" --output ipa/spotify.ipa &
+          run_timed "Cyan environment" prepare_cyan &
+          cyan_pid=$!
+          run_timed "IPA download" download_ipa &
           download_pid=$!
 
           brew_status=0
-          pip_status=0
+          cyan_status=0
           download_status=0
           wait "$brew_pid" || brew_status=$?
-          wait "$pip_pid" || pip_status=$?
+          wait "$cyan_pid" || cyan_status=$?
           wait "$download_pid" || download_status=$?
 
-          if (( brew_status != 0 || pip_status != 0 || download_status != 0 )); then
-            echo "::error::Setup failed (Homebrew=$brew_status, cyan=$pip_status, IPA download=$download_status)."
+          if (( brew_status != 0 || cyan_status != 0 || download_status != 0 )); then
+            echo "::error::Preparation failed (Homebrew=$brew_status, Cyan=$cyan_status, IPA download=$download_status)."
             exit 1
           fi
 
-          test -s ipa/spotify.ipa
-          case "$(file --mime-type -b ipa/spotify.ipa)" in
-            application/zip|application/x-ios-app) ;;
-            *) echo "::error::Downloaded file is not an IPA/ZIP archive."; exit 1 ;;
-          esac
+          echo "$CYAN_VENV/bin" >> "$GITHUB_PATH"
+          echo "Tool preparation and IPA validation completed successfully."
+          echo "### Preparation timings" >> "$GITHUB_STEP_SUMMARY"
+          echo "- GNU Make, dpkg-deb and ldid were installed only if missing." >> "$GITHUB_STEP_SUMMARY"
+          echo "- Cyan uses a cached isolated virtual environment." >> "$GITHUB_STEP_SUMMARY"
+          echo "- IPA transfer prints byte count, duration and average throughput." >> "$GITHUB_STEP_SUMMARY"
 
-          echo "IPA download and tool preparation completed successfully."
-
-      - name: Save tool download caches
+      - name: Save tool and Cyan environment caches
         if: success() && steps.tool-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # actions/cache v6
         with:
           path: |
             ${{ runner.temp }}/homebrew-cache
             ${{ runner.temp }}/pip-cache
-          key: tool-cache-${{ runner.os }}-${{ runner.arch }}-cyan-${{ env.CYAN_COMMIT }}-v1
+            ${{ runner.temp }}/cyan-venv
+          key: tool-cache-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python-version.outputs.version }}-cyan-${{ env.CYAN_COMMIT }}-v2
 
       - name: Verify parallel GNU Make
         shell: bash
