@@ -1,0 +1,243 @@
+workflows:
+  vitrine_ipa:
+    name: Vitrine IPA (Spotify injection)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+
+    inputs:
+      spotify_ipa_url:
+        description: "Direct HTTPS download URL for your decrypted Spotify IPA."
+        type: string
+
+    environment:
+      xcode: 27.2
+
+    cache:
+      cache_paths:
+        - $HOME/theos
+        - $HOME/Library/Caches/Homebrew
+        - $HOME/Library/Caches/pip
+
+    scripts:
+      - name: Verify Apple Silicon and Xcode SDK
+        script: |
+          set -Eeuo pipefail
+
+          architecture="$(uname -m)"
+          echo "Build architecture: $architecture"
+          if [[ "$architecture" != "arm64" ]]; then
+            echo "ERROR: Vitrine requires an Apple Silicon runner; received $architecture." >&2
+            exit 1
+          fi
+
+          xcodebuild -version
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          sdk_major="\${sdk_version%%.*}"
+          echo "iPhoneOS SDK: $sdk_version"
+          if [[ ! "$sdk_major" =~ ^[0-9]+$ ]] || (( sdk_major < 26 )); then
+            echo "ERROR: Vitrine requires the iPhoneOS 26+ SDK; found $sdk_version." >&2
+            exit 1
+          fi
+
+          xcrun --sdk iphoneos --find clang >/dev/null
+          xcrun --sdk iphoneos --find swiftc >/dev/null
+          xcrun --find appintentsmetadataprocessor >/dev/null
+          echo "Apple Silicon, Xcode, iPhoneOS SDK, Swift and App Intents tools are ready."
+
+      - name: Download and validate Spotify IPA
+        script: |
+          set -Eeuo pipefail
+
+          IPA_URL="\${{ inputs.spotify_ipa_url }}"
+          case "$IPA_URL" in
+            https://*) ;;
+            *) echo "ERROR: Enter a direct HTTPS download URL." >&2; exit 1 ;;
+          esac
+
+          mkdir -p ipa out
+          partial="ipa/spotify.ipa.part"
+          rm -f "$partial"
+
+          curl --fail --location --show-error \
+            --retry 3 --retry-delay 2 --retry-connrefused \
+            --connect-timeout 30 --max-time 1800 \
+            --proto '=https' --proto-redir '=https' \
+            --output "$partial" \
+            --write-out $'\nIPA transfer: %{size_download} bytes in %{time_total}s (%{speed_download} bytes/s)\n' \
+            "$IPA_URL"
+
+          test -s "$partial"
+          unzip -tq "$partial" >/dev/null
+          mv "$partial" ipa/spotify.ipa
+
+          app_info="$(unzip -Z1 ipa/spotify.ipa | awk '$0 ~ /^Payload\/[^/]+[.]app\/Info[.]plist$/ { print; exit }')"
+          if [[ -z "$app_info" ]]; then
+            echo "ERROR: The archive has no Payload/<app>.app/Info.plist; it is not a valid app IPA." >&2
+            exit 1
+          fi
+
+          unzip -p ipa/spotify.ipa "$app_info" > out/.spotify-info.plist
+          bundle_id="$(plutil -extract CFBundleIdentifier raw -o - out/.spotify-info.plist)"
+          spotify_version="$(plutil -extract CFBundleShortVersionString raw -o - out/.spotify-info.plist)"
+          echo "IPA bundle identifier: $bundle_id"
+          echo "Spotify version: $spotify_version"
+
+          if [[ "$bundle_id" != "com.spotify.client" ]]; then
+            echo "ERROR: Expected com.spotify.client, received $bundle_id." >&2
+            exit 1
+          fi
+
+          case "$spotify_version" in
+            9.1.90|9.2.0|9.2.2|9.2.4|9.2.6|9.2.10)
+              echo "Spotify version is listed by this Vitrine branch as supported or likely to work."
+              ;;
+            *)
+              echo "WARNING: Spotify $spotify_version is not listed by this branch's README as supported."
+              echo "The project warns that other versions may build but break at runtime."
+              ;;
+          esac
+
+      - name: Install and verify pinned build dependencies
+        script: |
+          set -Eeuo pipefail
+
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_ANALYTICS=1
+
+          missing=()
+          command -v gmake >/dev/null 2>&1 || missing+=(make)
+          command -v dpkg-deb >/dev/null 2>&1 || missing+=(dpkg)
+          command -v ldid >/dev/null 2>&1 || missing+=(ldid)
+
+          if (( \${#missing[@]} > 0 )); then
+            echo "Installing missing Homebrew bottles: \${missing[*]}"
+            brew install --force-bottle "\${missing[@]}"
+          else
+            echo "GNU Make, dpkg-deb and ldid are already installed."
+          fi
+
+          command -v gmake >/dev/null
+          command -v dpkg-deb >/dev/null
+          command -v ldid >/dev/null
+
+          make_version="$(gmake --version | sed -n '1p')"
+          echo "$make_version"
+          case "$make_version" in
+            "GNU Make "*) ;;
+            *) echo "ERROR: GNU Make was not found." >&2; exit 1 ;;
+          esac
+          make_major="\${make_version#GNU Make }"
+          make_major="\${make_major%%.*}"
+          if [[ ! "$make_major" =~ ^[0-9]+$ ]] || (( make_major < 4 )); then
+            echo "ERROR: Theos requires GNU Make 4 or newer." >&2
+            exit 1
+          fi
+
+          export THEOS="$HOME/theos"
+          THEOS_COMMIT="cdc3404953920f96877a4701ed083f64616d7d4c"
+
+          if [[ -d "$THEOS/.git" ]]; then
+            current_theos="$(git -C "$THEOS" rev-parse HEAD 2>/dev/null || true)"
+            if [[ "$current_theos" != "$THEOS_COMMIT" ]]; then
+              echo "Discarding an incomplete or mismatched Theos cache."
+              rm -rf "$THEOS"
+            fi
+          fi
+
+          if [[ ! -d "$THEOS/.git" ]]; then
+            echo "Cloning pinned Theos revision."
+            git clone --filter=blob:none --no-checkout https://github.com/theos/theos.git "$THEOS"
+            git -C "$THEOS" checkout --detach "$THEOS_COMMIT"
+          fi
+
+          git -C "$THEOS" submodule sync --recursive
+          git -C "$THEOS" submodule update --init --recursive --depth 1
+          test -f "$THEOS/makefiles/common.mk"
+
+          CYAN_COMMIT="740d3716dcd98c20c000f12cdb88f1f0b2a533a4"
+          CYAN_VENV="$HOME/vitrine-cyan-venv"
+          PIP_CACHE="$HOME/Library/Caches/pip"
+          mkdir -p "$PIP_CACHE"
+
+          if [[ ! -x "$CYAN_VENV/bin/cyan" ]] || ! "$CYAN_VENV/bin/cyan" --help >/dev/null 2>&1; then
+            rm -rf "$CYAN_VENV"
+            python3 -m venv "$CYAN_VENV"
+            "$CYAN_VENV/bin/python" -m pip install \
+              --disable-pip-version-check \
+              --no-deps \
+              --cache-dir "$PIP_CACHE" \
+              "https://github.com/asdfzxcvbn/pyzule-rw/archive/$CYAN_COMMIT.zip"
+          fi
+          "$CYAN_VENV/bin/cyan" --help >/dev/null
+
+          echo "Verified: Theos $THEOS_COMMIT, GNU Make 4+, ldid, dpkg-deb and pinned Cyan."
+
+      - name: Run repository preflight checks
+        script: |
+          set -Eeuo pipefail
+          cd "$CM_BUILD_DIR"
+
+          test -f tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
+          grep -q '^NS_ASSUME_NONNULL_BEGIN$' tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
+          grep -q 'nullable.*browsingBegan' tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
+
+          bash -n scripts/pipeline.sh
+          bash -n scripts/build-extension.sh
+          sh scripts/check-layers.sh tweak/Sources
+          sh scripts/check-traps.sh tweak/Sources
+          python3 scripts/check-languages.py tweak/Sources
+
+          echo "Repository preflight checks passed."
+
+      - name: Build Vitrine IPA
+        script: |
+          set -Eeuo pipefail
+          cd "$CM_BUILD_DIR"
+
+          export THEOS="$HOME/theos"
+          export PATH="$HOME/vitrine-cyan-venv/bin:$PATH"
+          export VITRINE_BUILD_JOBS=4
+
+          mkdir -p out
+          started="$(date +%s)"
+
+          set +e
+          gmake release 2>&1 | tee out/build.log
+          statuses=("\${PIPESTATUS[@]}")
+          set -e
+
+          build_status="\${statuses[0]}"
+          tee_status="\${statuses[1]}"
+          elapsed="$(( $(date +%s) - started ))"
+          echo "Vitrine build duration: $((elapsed / 60))m $((elapsed % 60))s"
+
+          if (( tee_status != 0 )); then
+            echo "ERROR: Could not write out/build.log." >&2
+            exit "$tee_status"
+          fi
+          if (( build_status != 0 )); then
+            echo "ERROR: Vitrine build failed with exit code $build_status. See out/build.log." >&2
+            exit "$build_status"
+          fi
+
+          shopt -s nullglob
+          ipas=(out/*.ipa)
+          if (( \${#ipas[@]} != 1 )); then
+            echo "ERROR: Expected exactly one output IPA, found \${#ipas[@]}." >&2
+            exit 1
+          fi
+
+          test -s "\${ipas[0]}"
+          unzip -tq "\${ipas[0]}" >/dev/null
+          output_app="$(unzip -Z1 "\${ipas[0]}" | awk '$0 ~ /^Payload\/[^/]+[.]app\/Info[.]plist$/ { print; exit }')"
+          if [[ -z "$output_app" ]]; then
+            echo "ERROR: The output is not a valid app IPA." >&2
+            exit 1
+          fi
+
+          echo "VALIDATED IPA: \${ipas[0]} ($(du -h "\${ipas[0]}" | cut -f1))"
+
+    artifacts:
+      - out/*.ipa
+      - out/build.log
