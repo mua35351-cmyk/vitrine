@@ -5,6 +5,7 @@
 #import "SGRBridges.h"
 #import "SGRPalette.h"
 #import "SGRTokens.h"
+#import "SGRWallpaper.h"
 
 static const CGFloat kFallbackHeight = 874;   // a window-less field sizes for an iPhone 17 Pro
 
@@ -63,6 +64,8 @@ const NSTimeInterval SGRFieldHoldLimit = 1.0;
     CFTimeInterval _heldSince;
     BOOL _shown;   // the page has been shown once, and is never held again
     CALayer *_solid;
+    CALayer *_wallpaper;
+    CALayer *_wallpaperShade;
     CAGradientLayer *_black;
     CALayer *_backdrop;
     SGRFlowLayer *_flow;
@@ -89,6 +92,17 @@ const NSTimeInterval SGRFieldHoldLimit = 1.0;
     _solid.backgroundColor = _color.CGColor;
     [self.layer addSublayer:_solid];
 
+    _wallpaper = [CALayer layer];
+    _wallpaper.actions = noActions();
+    _wallpaper.contentsGravity = kCAGravityResizeAspectFill;
+    _wallpaper.masksToBounds = YES;
+    _wallpaper.hidden = YES;
+    [self.layer addSublayer:_wallpaper];
+    _wallpaperShade = [CALayer layer];
+    _wallpaperShade.actions = noActions();
+    _wallpaperShade.backgroundColor = UIColor.blackColor.CGColor;
+    [_wallpaper addSublayer:_wallpaperShade];
+
     _black = [CAGradientLayer layer];
     _black.actions = noActions();
     _black.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor, (id)UIColor.blackColor.CGColor];
@@ -99,11 +113,30 @@ const NSTimeInterval SGRFieldHoldLimit = 1.0;
     _backdrop.contentsGravity = kCAGravityResize;
     _backdrop.hidden = YES;
     [self.layer addSublayer:_backdrop];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshWallpaper)
+                                               name:SGRWallpaperDidChangeNotification object:nil];
+    [self refreshWallpaper];
     return self;
 }
 
 - (UIColor *)fieldColor {
     return _solidBlack ? UIColor.blackColor : _color;
+}
+
+// The wallpaper is a static bitmap layer, not a live blur. The manager decodes and processes it off the main
+// thread; a notification only swaps the already prepared image and its dim amount into this field.
+- (void)refreshWallpaper {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self refreshWallpaper]; });
+        return;
+    }
+    UIImage *image = SGRWallpaperEnabled() ? SGRWallpaperImage() : nil;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _wallpaper.contents = (__bridge id)image.CGImage;
+    _wallpaper.hidden = !SGRWallpaperEnabled() || !image || _solidBlack;
+    _wallpaperShade.opacity = SGRWallpaperDimPercent() / 100.0;
+    [CATransaction commit];
 }
 
 - (CGFloat)backdropHeightNow {
@@ -128,6 +161,8 @@ const NSTimeInterval SGRFieldHoldLimit = 1.0;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _solid.frame = painted;
+    _wallpaper.frame = painted;
+    _wallpaperShade.frame = _wallpaper.bounds;
     CGFloat height = windowHeight(self), total = MAX(1, painted.size.height);
     CGFloat from = height * kBlackFrom + bleed.top;
     CGFloat to = MAX(from + 1, height * kBlackTo + bleed.top);
@@ -214,6 +249,7 @@ const NSTimeInterval SGRFieldHoldLimit = 1.0;
     if (black) _backdrop.hidden = YES;
     [CATransaction commit];
     [self reloadArtworkIfNeeded];
+    [self refreshWallpaper];
 }
 
 - (void)setPhoto:(UIImage *)photo {

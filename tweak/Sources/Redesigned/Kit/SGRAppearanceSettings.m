@@ -4,6 +4,7 @@
 #import "SGRAccent.h"
 #import "SGRGlassLook.h"
 #import "SGRHeaderInfo.h"
+#import "Shared/Appearance/SGROLED.h"
 
 // The preset is read off the color stored, so the hooks keep the one key they read and a color set before
 // presets existed stays in effect: Apple Music's current blue reads as Apple Music, its classic red as Apple
@@ -69,7 +70,14 @@ NSArray<SGModRow *> *SGRAppearanceRows(void) {
         });
     });
     colour.swatch = ^UIColor *{ return SGColorRGB(SGRAccentRGB()); };
+    SGModRow *oled = SGMenuRow(@"OLED level", SGROLEDLevelNames(),
+        ^NSString *{ return SGROLEDLevelNames()[(NSUInteger)SGROLEDLevel()]; },
+        ^(NSInteger index) {
+            SGSetInt(SGKeyOLEDLevel, index);
+            SGOfferRestart(@"The OLED level changes after Spotify restarts.");
+        });
     NSMutableArray<SGModRow *> *rows = [@[
+        SGWithSymbol(oled, @"circle.lefthalf.filled"),
         SGWithSymbol(menu, @"paintpalette"),
         SGWithSymbol(colour, @"eyedropper"),
         SGWithSymbol(SGOptionRow(@"Plain checkmark", @"A saved song's tick without its circle, in the accent", SGRKeyPlainCheck), @"checkmark"),
@@ -81,6 +89,47 @@ NSArray<SGModRow *> *SGRAppearanceRows(void) {
     return rows;
 }
 
+static SGModRow *glassTintColorRow(void) {
+    SGModRow *row = SGStatActionRow(@"Glass tint color", @"Choose a color independently from the accent.",
+        ^NSString *{
+            NSInteger rgb = SGInt(SGRKeyGlassTintColor, -1);
+            return rgb >= 0 && rgb <= 0xFFFFFF
+                ? [NSString stringWithFormat:@"#%06lX", (long)rgb]
+                : SGL(@"Follow accent");
+        },
+        ^{
+            SGPickColor(SGL(@"Glass tint color"), SGRGlassTintRGB(), ^(NSInteger rgb) {
+                SGSetInt(SGRKeyGlassTintColor, rgb);
+                SGOfferRestart(@"The glass tint applies after Spotify restarts.");
+            });
+        });
+    row.visible = ^BOOL { return SGFlag(SGRKeyGlassTint, NO); };
+    row.swatch = ^UIColor *{ return SGColorRGB(SGRGlassTintRGB()); };
+    return SGWithSymbol(row, @"eyedropper");
+}
+
+static SGModRow *glassTintFollowAccentRow(void) {
+    SGModRow *row = SGActionRow(@"Follow accent", @"Use the current accent color for Liquid Glass.",
+        ^{
+            SGSetInt(SGRKeyGlassTintColor, -1);
+            SGOfferRestart(@"The glass tint applies after Spotify restarts.");
+        });
+    row.visible = ^BOOL {
+        NSInteger rgb = SGInt(SGRKeyGlassTintColor, -1);
+        return SGFlag(SGRKeyGlassTint, NO) && rgb >= 0 && rgb <= 0xFFFFFF;
+    };
+    return SGWithSymbol(row, @"arrow.uturn.backward");
+}
+
+static SGModRow *glassTintStrengthRow(void) {
+    SGModRow *row = SGSliderRow(@"Tint strength", nil, 5, 40, 5,
+        ^double { return SGRGlassTintStrength(); },
+        ^(double value) { SGSetInt(SGRKeyGlassTintStrength, (NSInteger)value); },
+        ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f%%", value]; });
+    row.visible = ^BOOL { return SGFlag(SGRKeyGlassTint, NO); };
+    return SGWithSymbol(row, @"slider.horizontal.3");
+}
+
 SGModSection *SGRGlassSection(void) {
     if (SGBelowiOS26()) return nil;
     NSArray<NSString *> *styles = @[@"Regular", @"Clear"];
@@ -88,7 +137,10 @@ SGModSection *SGRGlassSection(void) {
                                 ^(NSInteger index) { SGSetInt(SGRKeyGlassStyle, index); });
     return SGNotedSection(@"Liquid Glass", @[
         SGWithSymbol(style, @"circle.lefthalf.filled"),
-        SGWithSymbol(SGOptionRow(@"Tint glass", @"A light tint of the accent color", SGRKeyGlassTint), @"drop"),
+        SGWithSymbol(SGOptionRow(@"Tint glass", @"Tint the material independently from its Regular or Clear style", SGRKeyGlassTint), @"drop"),
+        glassTintColorRow(),
+        glassTintFollowAccentRow(),
+        glassTintStrengthRow(),
         SGWithSymbol(SGOptionRow(@"Glass reacts to touch", @"The skip and Add to Queue notices swell and shimmer under a finger", SGRKeyGlassTouch), @"hand.tap"),
     ], @"Clear lets more of the page through. It can make text harder to read. The tab bar keeps the system's glass. These apply after Spotify is restarted.");
 }

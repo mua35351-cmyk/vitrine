@@ -6,6 +6,7 @@
 // message bar and the player's bottom gradient view.
 #import "Core/SGCore.h"
 #import "Appearance.h"
+#import "Shared/Appearance/SGROLED.h"
 
 // Neutral and darker than #1A1A1A, but not already black.
 static BOOL isBaseGrey(CGColorRef color) {
@@ -19,7 +20,7 @@ static BOOL isBaseGrey(CGColorRef color) {
 
 // Layers get set from background threads too, so no autoreleased UIColor here.
 static CGColorRef copyBlack(CGColorRef color) {
-    return CGColorCreateGenericGray(0, CGColorGetAlpha(color));
+    return CGColorCreateGenericGray(SGROLEDWhiteLevel(), CGColorGetAlpha(color));
 }
 
 %hook CALayer

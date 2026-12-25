@@ -399,7 +399,10 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
     _add = [add copy];
     NSMutableArray<NSDictionary *> *kept = [NSMutableArray array];
     for (NSDictionary *tab in presets) {
-        if (routeOf([NSURL URLWithString:tab[SGTabURI]], @"preset") != SGLinkRouteNone) [kept addObject:tab];
+        // Vitrine's own pages do not live in Spotify's URI registry; Navbar.x intercepts this URI
+        // before Spotify's dispatcher, so keep this one internal route in the preset list.
+        BOOL vitrineLyrics = [tab[SGTabURI] isEqualToString:@"vitrine:lyrics"];
+        if (vitrineLyrics || routeOf([NSURL URLWithString:tab[SGTabURI]], @"preset") != SGLinkRouteNone) [kept addObject:tab];
     }
     _presets = kept;
     return self;

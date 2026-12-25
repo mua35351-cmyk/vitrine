@@ -22,6 +22,8 @@
 #import "Navbar.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Settings/SGPage.h"
+#import "Redesigned/Lyrics/LyricsStudio.h"
 #import <objc/message.h>
 
 static const CGFloat kIconSize = 24;
@@ -136,6 +138,12 @@ static UIView *iconView(NSDictionary *entry) {
         UINavigationController *nav = page.navigationController;
         if (nav.topViewController != page) [nav popToViewController:page animated:YES];
         SGLog(@"navbar: back to the tab's page %@", NSStringFromClass(page.class));
+        return;
+    }
+    if ([self.uri isEqualToString:@"vitrine:lyrics"]) {
+        sg_tappedTab = self;
+        sg_tappedAt = CACurrentMediaTime();
+        SGShowPage(SGTopController(), SGRLyricsStudioPage());
         return;
     }
     sg_tappedTab = self;

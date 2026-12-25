@@ -6,6 +6,7 @@
 // Trees: #121212 sits on the Home, Search, Library and settings scroll views, on list rows, the
 // message bar and the player's bottom gradient view.
 #import "Core/SGCore.h"
+#import "Shared/Appearance/SGROLED.h"
 
 // Neutral and darker than #1A1A1A, but not already black.
 static BOOL isBaseGrey(CGColorRef color) {
@@ -19,16 +20,16 @@ static BOOL isBaseGrey(CGColorRef color) {
 
 // Layers get set from background threads too, so no autoreleased UIColor here.
 static CGColorRef opaqueBlack(void) {
-    static CGColorRef black;
+    static CGColorRef surface;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ black = CGColorCreateGenericGray(0, 1); });
-    return black;
+    dispatch_once(&once, ^{ surface = CGColorCreateGenericGray(SGROLEDWhiteLevel(), 1); });
+    return surface;
 }
 
 static CGColorRef copyBlack(CGColorRef color) {
     CGFloat alpha = CGColorGetAlpha(color);
     if (alpha >= 1.0) return CGColorRetain(opaqueBlack());
-    return CGColorCreateGenericGray(0, alpha);
+    return CGColorCreateGenericGray(SGROLEDWhiteLevel(), alpha);
 }
 
 %hook CALayer

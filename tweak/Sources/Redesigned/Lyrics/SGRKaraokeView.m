@@ -193,6 +193,8 @@ typedef struct {
 @end
 
 @interface SGRKaraokeView () <UIScrollViewDelegate, SGPlayerStateObserver>
+- (void)dropLines;
+- (void)stir;
 @end
 
 @implementation SGRKaraokeView {
@@ -206,6 +208,10 @@ typedef struct {
     NSTimer *_poll;              // looking a few times a second while the link is paused, nothing on the page moving
     CFTimeInterval _stirredAt;   // when something last set the page moving
     NSString *_track;
+    NSString *_voiceFilter;
+    NSArray<SGKaraokeLine *> *_sourceLines;
+    NSArray<SGKaraokeLine *> *_filteredLines;
+    NSString *_filteredVoice;
     NSArray<SGKaraokeLine *> *_lines;
     // The song is placed from its lines' heights alone; views exist for the lines in and near sight.
     NSArray<NSNumber *> *_tops;   // where each line starts in the stack
@@ -401,7 +407,33 @@ typedef struct {
 }
 
 - (NSArray<SGKaraokeLine *> *)linesFor:(NSString *)track {
-    return _sample ?: SGKaraokeLinesForTrack(track);
+    if (_sample) return _sample;
+    if (!track.length) return nil;
+    NSArray<SGKaraokeLine *> *lines = SGKaraokeLinesForTrack(track);
+    if (!lines.count || !_voiceFilter.length) return lines;
+    if (lines == _sourceLines && [_filteredVoice isEqualToString:_voiceFilter] && _filteredLines) return _filteredLines;
+    NSMutableArray<SGKaraokeLine *> *voiceLines = [NSMutableArray array];
+    for (SGKaraokeLine *line in lines) {
+        if ([line.voice isEqualToString:_voiceFilter]) [voiceLines addObject:line];
+    }
+    _sourceLines = lines;
+    _filteredVoice = [_voiceFilter copy];
+    _filteredLines = [voiceLines copy];
+    return _filteredLines;
+}
+
+- (NSString *)voiceFilter {
+    return _voiceFilter;
+}
+
+- (void)setVoiceFilter:(NSString *)voiceFilter {
+    if (_voiceFilter == voiceFilter || [_voiceFilter isEqualToString:voiceFilter]) return;
+    _voiceFilter = [voiceFilter copy];
+    if (_sample) return;
+    // The same track now supplies a different set of lines. Drop measured tops and views, then let
+    // the existing display link rebuild the filtered lyrics against the same player clock.
+    [self dropLines];
+    [self stir];
 }
 
 // What a tap at point (in the view) lands on: the credit, a line's explain bubble (*explains), a line to seek
@@ -1071,6 +1103,9 @@ static BOOL sweeps(SGKaraokeLine *run, BOOL sweepsEstimates) {
 - (void)dropLines {
     _lines = nil;
     _passedOver = nil;
+    _sourceLines = nil;
+    _filteredLines = nil;
+    _filteredVoice = nil;
     _builtWidth = 0;
     [self creditTo:nil];
     [self dropLineViews];
