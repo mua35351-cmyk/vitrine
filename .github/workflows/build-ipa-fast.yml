@@ -42,9 +42,9 @@ jobs:
     # Keep the job explicitly manual so those phantom push runs are cleanly skipped instead of failing
     # during server-side input evaluation with an empty jobs list.
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    # Intel macOS currently provides more CPU and memory than the standard macOS arm64 runner.
-    # This improves build throughput, but GitHub still controls queue allocation.
-    runs-on: macos-26-intel
+    # Use Apple Silicon: Homebrew provides prebuilt bottles here. The Intel macOS 26 runner
+    # warned that bottles were unavailable and spent 29.5 minutes compiling formulae from source.
+    runs-on: macos-26
     timeout-minutes: 120
 
     steps:
@@ -142,7 +142,8 @@ jobs:
 
             if (( ${#missing[@]} > 0 )); then
               echo "Installing missing Homebrew formulae: ${missing[*]}"
-              brew install "${missing[@]}"
+              # Never let Homebrew silently spend tens of minutes compiling tools from source.
+              brew install --force-bottle "${missing[@]}"
             else
               echo "GNU Make, dpkg-deb and ldid are already available; skipping Homebrew."
             fi
@@ -224,10 +225,16 @@ jobs:
             ${{ runner.temp }}/cyan-venv
           key: tool-cache-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python-version.outputs.version }}-cyan-${{ env.CYAN_COMMIT }}-v2
 
-      - name: Verify parallel GNU Make
+      - name: Verify Apple Silicon runner and parallel GNU Make
         shell: bash
         run: |
           set -euo pipefail
+          arch="$(uname -m)"
+          echo "Runner architecture: $arch"
+          if [[ "$arch" != "arm64" ]]; then
+            echo "::error::Expected the macos-26 Apple Silicon runner; got $arch."
+            exit 1
+          fi
           version="$(gmake --version | head -n 1)"
           echo "$version"
           case "$version" in
@@ -240,7 +247,7 @@ jobs:
             echo "::error::Theos parallel builds require GNU Make 4 or newer."
             exit 1
           fi
-          echo "GNU Make 4+ detected; Theos can use all available logical CPU cores." >> "$GITHUB_STEP_SUMMARY"
+          echo "Apple Silicon runner with GNU Make 4+ detected; Theos will use all available logical CPU cores." >> "$GITHUB_STEP_SUMMARY"
 
       # The runner image already selects its preinstalled Xcode. Verify the SDK instead of spending
       # time downloading/selecting another Xcode version.
@@ -258,14 +265,29 @@ jobs:
           fi
 
       - name: Build Vitrine IPA
+        shell: bash
         env:
           PIXIE: ${{ inputs.pixie && '1' || '0' }}
         run: |
           set -euo pipefail
+          mkdir -p out
           start_time="$(date +%s)"
-          make release PIXIE="$PIXIE"
+          set +e
+          make release PIXIE="$PIXIE" 2>&1 | tee out/build.log
+          pipeline_status=("${PIPESTATUS[@]}")
+          build_status="${pipeline_status[0]}"
+          tee_status="${pipeline_status[1]}"
+          set -e
           elapsed="$(( $(date +%s) - start_time ))"
-          echo "IPA build completed in $((elapsed / 60))m $((elapsed % 60))s." >> "$GITHUB_STEP_SUMMARY"
+          echo "IPA build step finished in $((elapsed / 60))m $((elapsed % 60))s (make=$build_status, log=$tee_status)." >> "$GITHUB_STEP_SUMMARY"
+          if (( tee_status != 0 )); then
+            echo "::error::Could not write the build log."
+            exit "$tee_status"
+          fi
+          if (( build_status != 0 )); then
+            echo "::error::Vitrine compilation failed with exit code $build_status. The build log will be uploaded."
+            exit "$build_status"
+          fi
 
       - name: Validate build output
         shell: bash
@@ -283,14 +305,26 @@ jobs:
           done
 
       - name: Upload IPA artifact
-        if: inputs.upload_method != 'filebin'
+        # Always attempt this, even if a later validation step fails. A failed compile cannot create
+        # an IPA, so the build log is uploaded separately below for diagnosis.
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact v7.0.2
         with:
-          name: vitrine.ipa
+          name: vitrine-ipa-${{ github.run_number }}
           path: out/*.ipa
-          if-no-files-found: error
+          if-no-files-found: warn
+          retention-days: 30
           # An IPA is already a compressed ZIP. Do not spend CPU recompressing it inside the artifact.
           compression-level: 0
+
+      - name: Upload build log when compilation fails
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact v7.0.2
+        with:
+          name: vitrine-build-log-${{ github.run_number }}
+          path: out/build.log
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Upload to filebin.net
         if: inputs.upload_method != 'artifacts'
