@@ -114,10 +114,10 @@ jobs:
       # The Cyan virtual environment is cached separately from pip's download cache.
       - name: Prepare tools and download IPA in parallel
         env:
-          IPA_URL: \${{ inputs.ipa_url }}
-          HOMEBREW_CACHE: \${{ runner.temp }}/homebrew-cache
-          PIP_CACHE_DIR: \${{ runner.temp }}/pip-cache
-          CYAN_VENV: \${{ runner.temp }}/cyan-venv
+          IPA_URL: ${{ inputs.ipa_url }}
+          HOMEBREW_CACHE: ${{ runner.temp }}/homebrew-cache
+          PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+          CYAN_VENV: ${{ runner.temp }}/cyan-venv
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -130,7 +130,7 @@ jobs:
             started="$(date +%s)"
             "$@"
             local elapsed=$(( $(date +%s) - started ))
-            echo "::notice title=$label::Completed in \${elapsed}s"
+            echo "::notice title=$label::Completed in ${elapsed}s"
           }
 
           prepare_brew_tools() {
@@ -139,9 +139,9 @@ jobs:
             command -v dpkg-deb >/dev/null 2>&1 || missing+=(dpkg)
             command -v ldid >/dev/null 2>&1 || missing+=(ldid)
 
-            if (( \${#missing[@]} > 0 )); then
-              echo "Installing missing Homebrew formulae: \${missing[*]}"
-              brew install "\${missing[@]}"
+            if (( ${#missing[@]} > 0 )); then
+              echo "Installing missing Homebrew formulae: ${missing[*]}"
+              brew install "${missing[@]}"
             else
               echo "GNU Make, dpkg-deb and ldid are already available; skipping Homebrew."
             fi
