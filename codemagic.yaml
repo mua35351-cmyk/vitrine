@@ -181,6 +181,7 @@ workflows:
           test -f tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
           grep -q '^NS_ASSUME_NONNULL_BEGIN$' tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
           grep -q 'nullable.*browsingBegan' tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
+          grep -q 'nullable instancetype)initWithSampleLines' tweak/Sources/Redesigned/Lyrics/SGRKaraokeView.h
 
           bash -n scripts/pipeline.sh
           bash -n scripts/build-extension.sh
