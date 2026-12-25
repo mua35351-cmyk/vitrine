@@ -121,9 +121,23 @@ if ! xcrun -sdk iphoneos --find clang >/dev/null 2>&1; then
   export TARGET_CC=clang TARGET_CXX=clang++ TARGET_LD=clang++ \
          TARGET_STRIP=strip TARGET_LIPO=lipo TARGET_CODESIGN_ALLOCATE=codesign_allocate TARGET_LIBTOOL=libtool
 fi
-# Theos builds its Swift support tools only at MAKELEVEL 0, and `make release` hands this script MAKELEVEL 1.
+# Theos builds its Swift support tools only at MAKELEVEL 0, and \`make release\` hands this script MAKELEVEL 1.
 # A build with FLEX carries the phone driver too (tweak/Makefile, SG_DRIVER); --no-flex leaves it out.
-env -u MAKELEVEL gmake -C "$ROOT/tweak" clean package SG_DRIVER="$WITH_FLEX" >/dev/null
+# Keep clean and package sequential: passing both goals to a parallel make can race clean against compilation.
+BUILD_JOBS="${VITRINE_BUILD_JOBS:-}"
+if [ -z "$BUILD_JOBS" ]; then
+  BUILD_JOBS="$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || printf '2')"
+fi
+case "$BUILD_JOBS" in
+  ''|*[!0-9]*) echo "invalid VITRINE_BUILD_JOBS: $BUILD_JOBS" >&2; exit 1 ;;
+esac
+if [ "$BUILD_JOBS" -lt 1 ]; then
+  echo "VITRINE_BUILD_JOBS must be at least 1" >&2
+  exit 1
+fi
+echo "==> compiling with $BUILD_JOBS parallel jobs"
+env -u MAKELEVEL gmake -C "$ROOT/tweak" clean
+env -u MAKELEVEL gmake -j"$BUILD_JOBS" -C "$ROOT/tweak" package SG_DRIVER="$WITH_FLEX"
 TWEAK_DEB="$(ls -t "$ROOT"/tweak/packages/*.deb | head -1)"
 echo "    $TWEAK_DEB"
 
@@ -226,7 +240,8 @@ fi
 # phone installs with its package manager. Its .deb goes inside Spotify.app, where the Vibrations page hands it to Sileo
 # or Filza (Shared/Haptics/SGHapticRelay.h): the add-on is installed from the app, and nowhere else.
 echo "==> building Vitrine Addon"
-env -u MAKELEVEL gmake -C "$ROOT/addons/haptics" clean package THEOS_PACKAGE_SCHEME=rootless >/dev/null
+env -u MAKELEVEL gmake -C "$ROOT/addons/haptics" clean
+env -u MAKELEVEL gmake -j"$BUILD_JOBS" -C "$ROOT/addons/haptics" package THEOS_PACKAGE_SCHEME=rootless
 ADDON_DEB="$(ls -t "$ROOT"/addons/haptics/packages/*.deb | head -1)"
 PATCH="$(mktemp -d)"
 mkdir -p "$PATCH/$APP_DIR"
