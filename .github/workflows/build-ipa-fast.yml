@@ -37,6 +37,10 @@ env:
 
 jobs:
   build:
+    # GitHub can misfire workflow_dispatch-only workflows on push events, which arrive without inputs.
+    # Keep the job explicitly manual so those phantom push runs are cleanly skipped instead of failing
+    # during server-side input evaluation with an empty jobs list.
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     # Intel macOS currently provides more CPU and memory than the standard macOS arm64 runner.
     # This improves build throughput, but GitHub still controls queue allocation.
     runs-on: macos-26-intel
