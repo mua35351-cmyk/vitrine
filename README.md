@@ -56,9 +56,14 @@ Activity, Music Haptics in the background and Connect's local discovery, so buil
 
 ### Build with GitHub Actions
 
-Fork the repo, enable Actions, run **Build IPA from your own Spotify IPA**. It takes a direct link to
-your decrypted `.ipa` and hands the built IPA back as a workflow artifact. No Mac needed; the link is
-masked in the log and the result stays in your fork.
+Fork the repo, enable Actions, and run **Build Vitrine IPA (Fast)**. It takes a direct HTTPS link to
+your decrypted `.ipa` and returns the built IPA as a workflow artifact. Its default source ref is
+`feat/lyrics-studio-wallpaper`; change it to another branch or commit to build different code. The
+workflow caches Theos, Homebrew and pip downloads, plus the pinned Cyan virtual environment. It skips
+Homebrew packages already present and prepares Cyan while the IPA downloads. The Theos tweak and
+addon compile with GNU Make parallel jobs sized to the runner's logical CPUs. The first run creates
+the caches; later runs can skip much of that setup. The link is masked in the log, and the result
+stays in your fork.
 
 To build in [Pixie](docs/pixie.md), the download manager, tick **Build in Pixie** before you press
 **Run workflow**. The workflow runs on one of GitHub's macOS machines, so you still need no Mac.
